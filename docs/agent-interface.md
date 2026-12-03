@@ -52,7 +52,8 @@ Die Kommunikation erfolgt über stdin und stdout als JSON-RPC-2.0-Objekte, jewei
 | `get_wallet_status` | keine | Status einschließlich `is_open`, `is_unlocked`, `account_id` und gegebenenfalls `xpub`. |
 | `get_history` | optional `account_id`, `limit`, `offset` | Lokalen Transaktionsverlauf abrufen; Standard sind 50 Einträge ab Offset 0. `limit` muss zwischen 1 und 500 liegen, `offset` mindestens 0; ungültige Werte ergeben Fehler `-32602`. Unbekannte Betragsänderungen werden als `null` zurückgegeben. |
 | `get_balance` | optional `account_id` | Lokal gespeicherten Saldo abfragen; ohne ID das aktive Konto. |
-| `get_receive_address` | optional `account_id` | Neue Empfangsadresse für das aktive Konto erzeugen und speichern; die Wallet muss entsperrt sein. |
+| `get_receive_address` | optional `account_id`, `wallet_instance_token` | Create and store a new receive address for the unlocked active account. If supplied, the instance token must match; existing clients may omit it. |
+| `create_payment_request` | `account_id`, `wallet_instance_token`; optional `amount`, `label` | Atomically create a receive key and a BIP21 request for the unlocked active account. `amount` is a nonnegative integer in satoshis. The token must identify the current wallet instance. Receiving does not require the network or payment capability. |
 | `begin_totp_setup` | `password` | Mit Zahlungsfreigabe Setup beginnen und vorläufiges Geheimnis und otpauth-URL erhalten. |
 | `confirm_totp_setup` | `password`, `code` | Mit Zahlungsfreigabe Setup bestätigen und aktivieren. |
 | `cancel_totp_setup` | keine | Mit Zahlungsfreigabe vorläufiges Setup verwerfen. |
@@ -76,6 +77,8 @@ Die Kommunikation erfolgt über stdin und stdout als JSON-RPC-2.0-Objekte, jewei
 | `broadcast_plan` | `plan_id`, `expected_txid`; optional `retry_unknown` | Mit allen drei Freigaben und bereits verbundener Gegenstelle explizit senden. Bei unklarem Ergebnis verlangt eine erneute Sendung `retry_unknown: true`. |
 
 `create_wallet` erzeugt oder übernimmt die Mnemonic und gibt sie in der Antwort zurück; es gibt keine Methode zum Export privater Schlüssel. TOTP muss für Signaturen aktiviert sein. Schema-34-Wallets werden neu mit AEAD erstellt; Schema 33 bleibt beim normalen Öffnen Legacy; für unterstützte Wallets ist im Quellstand eine ausdrücklich bestätigte Migration vorhanden. Bei aktivem TOTP verlangen Schema-34-Backup und Passwortwechsel zusätzlich `totp_code`. Neue Recovery-Codes besitzen 160 Bit, bestehende 40-Bit-Codes bleiben bis zu bewusster Neugenerierung oder Verwendung gültig. Ein Generierungsfehler kann ein ungewisses Commit-Ergebnis bedeuten; bisherige Codes könnten ersetzt worden sein. Codes einschließlich Bindestrichen exakt eingeben. Das zweistufige Setup und Recovery nutzen dieselben Dienste wie die GUI; das Setup gibt ein vertrauliches Geheimnis zurück.
+
+Receive and payment-request creation can have an unknown outcome if a commit or response is lost. Inspect the wallet before a deliberate retry; clients must not automatically repeat the operation. The instance token identifies an open wallet session and is not authentication.
 
 Die Agentenmethode `create_wallet` behält bei Passphrasen die historische MC-UTF-8-Ableitung ohne BIP39-NFKD-Normalisierung. Die neue ausdrückliche Auswahl zwischen Standard-BIP39 und historischer Ableitung gehört zur Tauri-GUI-Wiederherstellung und ist keine neue Agenten-RPC-Methode. Bei Unicode-Passphrasen können beide Ableitungen unterschiedliche Wallets ergeben; Leerzeichen sind bedeutend und eine falsche Passphrase ist nicht erkennbar. Bestehende Wallets werden beim Öffnen nicht umgedeutet.
 

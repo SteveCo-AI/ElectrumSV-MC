@@ -194,9 +194,9 @@ export const api = {
     invoke<{ account_id: number; threshold: number; num_keys: number; public_keys: string[] } | null>(
       'get_multisig_config', { accountId }
     ),
-  getReceiveAddress: (accountId: number) =>
+  getReceiveAddress: (accountId: number, walletInstanceToken: string) =>
     // Backend returns { address, keyinstance_id, derivation_index }
-    invoke<any>('get_receive_address', { accountId }).then(r => ({
+    invoke<any>('get_receive_address', { accountId, walletInstanceToken }).then(r => ({
       ...r,
       key_id: r?.keyinstance_id ?? null,
     })),
@@ -356,9 +356,9 @@ export const api = {
     invoke<any>('set_tx_label', { txHash, label }),
 
   // Payment Requests
-  createPaymentRequest: (accountId: number, amount: number | null, label?: string) =>
+  createPaymentRequest: (accountId: number, amount: number | null, label: string | undefined, walletInstanceToken: string) =>
     invoke<{ uri: string; address: string; amount: number | null; label: string | null; paymentrequest_id: number }>(
-      'create_payment_request', { accountId, amount, label: label || null }
+      'create_payment_request', { accountId, amount, label: label || null, walletInstanceToken }
     ),
   listPaymentRequests: () => invoke<any[]>('list_payment_requests'),
 

@@ -11,6 +11,28 @@ interface AddressInfo {
   label?: string;
 }
 
+function validatePaymentRequest(result: { uri: string; address: string; amount: number | null; label: string | null; paymentrequest_id: number }, amount: number | null, label: string | undefined) {
+  if (!result || typeof result.uri !== 'string' || typeof result.address !== 'string' || !result.address ||
+      result.amount !== (amount ?? 0) || result.label !== (label || null) || !Number.isSafeInteger(result.paymentrequest_id)) {
+    throw new Error('Invalid payment request response');
+  }
+  const parts = result.uri.split('?');
+  if (parts.length > 2 || parts[0] !== `bitcoinsv:${result.address}`) throw new Error('Payment request address mismatch');
+  const params = new URLSearchParams(parts[1] ?? '');
+  if ([...params.keys()].some(key => key !== 'amount' && key !== 'label')) throw new Error('Invalid payment request parameters');
+  let expectedAmount: string | null = null;
+  if (amount !== null) {
+    const sats = BigInt(amount);
+    const whole = sats / 100000000n;
+    const fraction = (sats % 100000000n).toString().padStart(8, '0').replace(/0+$/, '');
+    expectedAmount = fraction ? `${whole}.${fraction}` : whole.toString();
+  }
+  if (params.getAll('amount').length !== Number(expectedAmount !== null) || params.get('amount') !== expectedAmount ||
+      params.getAll('label').length !== Number(!!label) || params.get('label') !== (label || null)) {
+    throw new Error('Payment request details mismatch');
+  }
+}
+
 // BIP276 parse result matching Rust `Bip276Result`.
 interface Bip276Result {
   valid: boolean;
@@ -78,10 +100,10 @@ export function ReceiveView() {
   }, [setError]);
 
   const loadAddress = async (generation = context.current.generation) => {
-    if (activeAccountId === null) return;
+    if (activeAccountId === null || !activeWalletPath || !walletInstanceToken) return;
     setLoading(true);
     try {
-      const r = await api.getReceiveAddress(activeAccountId);
+      const r = await api.getReceiveAddress(activeAccountId, walletInstanceToken);
       if (context.current.generation !== generation) return;
       const newAddr = { address: r.address || '', key_id: r.keyinstance_id ?? r.key_id ?? null };
       if (newAddr.address && newAddr.address !== 'not_available') {
@@ -90,8 +112,8 @@ export function ReceiveView() {
           return [...prev, newAddr];
         });
       }
-    } catch (e: any) {
-      if (context.current.generation === generation) setError(`Receive address: ${e.message}`);
+    } catch (e: unknown) {
+      if (context.current.generation === generation) setError(`Receive address: ${typeof e === 'string' ? e : e instanceof Error ? e.message : 'creation failed'}. If the result was lost, inspect the wallet before retrying.`);
     } finally {
       if (context.current.generation === generation) setLoading(false);
     }
@@ -111,7 +133,7 @@ export function ReceiveView() {
     setBip276Busy(false);
     requestInFlight.current = false;
     setRequestBusy(false);
-    if (activeAccountId === null) return;
+    if (activeAccountId === null || !activeWalletPath || !walletInstanceToken) { setLoading(false); return; }
     setLoading(true);
     api.listReceiveAddresses(activeAccountId).then((items) => {
       if (context.current.generation !== generation) return;
@@ -139,7 +161,7 @@ export function ReceiveView() {
   };
 
   const handlePaymentRequest = async () => {
-    if (activeAccountId === null || !addresses.length || requestInFlight.current) return;
+    if (activeAccountId === null || !activeWalletPath || !walletInstanceToken || requestInFlight.current) return;
     const generation = context.current.generation;
     const amount = paymentAmount === '' ? null : Number(paymentAmount);
     if (amount !== null && (!/^[1-9]\d*$/.test(paymentAmount) || !Number.isSafeInteger(amount))) {
@@ -152,12 +174,14 @@ export function ReceiveView() {
     setPaymentUri(null);
     setPaymentQrSvg(null);
     try {
-      const r = await api.createPaymentRequest(activeAccountId, amount, paymentLabel || undefined);
+      const label = paymentLabel || undefined;
+      const r = await api.createPaymentRequest(activeAccountId, amount, label, walletInstanceToken);
       if (context.current.generation !== generation) return;
+      validatePaymentRequest(r, amount, label);
       setPaymentUri(r.uri);
       await generateQR(r.uri, 'payment', generation);
-    } catch (e: any) {
-      if (context.current.generation === generation) setError(`Payment request: ${e.message}`);
+    } catch (e: unknown) {
+      if (context.current.generation === generation) setError(`Payment request: ${typeof e === 'string' ? e : e instanceof Error ? e.message : 'creation failed'}. If the result was lost, inspect the wallet before retrying.`);
     } finally {
       if (context.current.generation === generation) { requestInFlight.current = false; setRequestBusy(false); }
     }
@@ -211,7 +235,7 @@ export function ReceiveView() {
       <div className="mb-4 flex gap-2">
         <button
           onClick={handleNewAddress}
-          disabled={loading}
+          disabled={loading || !activeWalletPath || !walletInstanceToken || activeAccountId === null}
           className="bg-accent hover:bg-accent-hover text-white rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-50 transition-colors"
         >
           {loading ? 'Loading…' : 'New Address'}
@@ -225,7 +249,7 @@ export function ReceiveView() {
           <input
             type="text"
             inputMode="numeric"
-            disabled={requestBusy}
+            disabled={requestBusy || !activeWalletPath || !walletInstanceToken || activeAccountId === null}
             value={paymentAmount}
             onChange={(e) => setPaymentAmount(e.target.value)}
             placeholder="Amount (satoshis)"
@@ -233,7 +257,7 @@ export function ReceiveView() {
           />
           <input
             type="text"
-            disabled={requestBusy}
+            disabled={requestBusy || !activeWalletPath || !walletInstanceToken || activeAccountId === null}
             value={paymentLabel}
             onChange={(e) => setPaymentLabel(e.target.value)}
             placeholder="Label (optional)"
@@ -241,7 +265,7 @@ export function ReceiveView() {
           />
           <button
             onClick={handlePaymentRequest}
-            disabled={requestBusy}
+            disabled={requestBusy || !activeWalletPath || !walletInstanceToken || activeAccountId === null}
             className="bg-accent hover:bg-accent-hover text-white rounded-lg px-4 py-2 text-sm font-medium transition-colors"
           >
             Request
@@ -250,7 +274,7 @@ export function ReceiveView() {
         {paymentUri && (
           <div>
             <div className="text-xs font-mono text-gray-400 break-all bg-void-800 p-2 rounded">{paymentUri}</div>
-            {paymentQrSvg && <div role="img" aria-label="Payment request QR code" className="w-32 h-32 rounded-lg bg-white p-1 mt-2" dangerouslySetInnerHTML={{ __html: paymentQrSvg }} />}
+            {paymentQrSvg && <div role="img" aria-label="Payment request QR code" className="qr-code w-32 h-32 rounded-lg bg-white p-1 mt-2" dangerouslySetInnerHTML={{ __html: paymentQrSvg }} />}
           </div>
         )}
       </div>
@@ -267,7 +291,7 @@ export function ReceiveView() {
                     <div
                       role="img"
                       aria-label={`QR code for ${addrInfo.address}`}
-                      className="w-32 h-32 rounded-lg bg-white p-1"
+                      className="qr-code w-32 h-32 rounded-lg bg-white p-1"
                       dangerouslySetInnerHTML={{ __html: addressQrSvg }}
                     />
                   )
@@ -398,7 +422,7 @@ export function ReceiveView() {
                   <div
                     role="img"
                     aria-label="Script URI QR code"
-                    className="w-32 h-32 rounded-lg bg-white p-1 mt-2"
+                    className="qr-code w-32 h-32 rounded-lg bg-white p-1 mt-2"
                     dangerouslySetInnerHTML={{ __html: scriptQrSvg }}
                   />
                 )}

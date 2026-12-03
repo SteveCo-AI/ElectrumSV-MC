@@ -1,6 +1,6 @@
 # ElectrumSV-MC – Work Handoff
 
-Status: 2026-11-20. This document records the state; it does not authorize further work.
+Status: 2026-12-03. This document records the state; it does not authorize further work.
 
 ## Objective and locations
 
@@ -16,7 +16,7 @@ The separate publishing snapshot is at `../.electrumsv-publish-snapshot/` on bra
 
 The isolated payment test used a real Wry/Tauri send view with synthetic wallet state and a local TLS mock. It covered sync, incorrect and correct TOTP, signing, connection loss with an unknown outcome, and an explicit retry using identical transaction bytes. The mock checked the script VM and actual fee. It did not establish GUI login, GUI connection setup, persistent TOTP policy, live broadcast, or consensus. See the [roadmap](roadmap.md), [KNOWN_ISSUES.md](../KNOWN_ISSUES.md), and [test host](../tools/wry-payment/README.md) for details and boundaries.
 
-The current Linux test artifact is `src-tauri/target/release/electrumsv-mc`, SHA-256 `81bafd09b6588fb6ca91946656120d3fbc6b3ce687856b52b7ce23f2178e7bd8`. On 2026-11-20, during `cargo build --release --locked --offline`, all tracked files matched development commit `8df1f39889df59c1fc67ea558052778bc2201803`. A private Xvfb smoke observed a running process and visible window, without exercising rendered controls. Isolated agent smokes checked wallet creation, address generation, close/reopen, incorrect and correct password, default-disabled and explicitly enabled network capability, scan and disconnected sync request errors, synthetic funded transaction preparation, TOTP signing, TXID, reservation, process restart and double-spend denial. No connected sync, real broadcast or live network was tested on this binary. The previous artifact is retained as `src-tauri/target/release/electrumsv-mc-8a13bf04-teststand`. Earlier checks and their source versions are described in [START_HIER_DE.md](../START_HIER_DE.md).
+The current Linux test artifact is `src-tauri/target/release/electrumsv-mc`, SHA-256 `da8466b1f1492a5efb23662aefaab22f2ccae4d5d28099fbbf72dc780a7df0a1`, built with `cargo build --release --locked --offline` from the R9 working source. A synthetic release-agent smoke checked wallet creation, exact URI and persisted request, disabled network/payment capabilities and rejection of an old wallet token after reopen. This build has not been tested with a real payment, live network or independent consensus. The previous `81bafd09…` artifact is retained as `src-tauri/target/release/electrumsv-mc-81bafd09-teststand`; it predates the receive corrections. Earlier checks and their source versions are described in [START_HIER_DE.md](../START_HIER_DE.md).
 
 ## Current local state: U1
 
@@ -45,7 +45,9 @@ R6 corrected empty-wallet synchronization: an actually completed default discove
 
 R7 preserves non-confirmation transaction flags and the creation time and unrelated flags of outputs retained in the normal sync snapshot; the server-controlled spent/coinbase status continues to be refreshed. Absent outputs are still removed, and unknown flags are not necessarily enforced. Six sync, seven extended-scan, one ledger and eight isolated agent/TLS tests passed, as did the synthetic Wry payment flow. The new workspace TLS scenario server also passed a separate check against the actual ElectrumX client for negotiation, balance, history, UTXO and RPC-error handling; see [launcher](../tools/workspace-test-server/README.md). The test build above includes R7; the connected tests used a separate test host. None uses a real server or establishes chain consensus.
 
-R9 is in progress. The current release binary can display payment-request or script QR codes next to unrelated receiving addresses; two GUI regressions reproduced the mismatch. Current source separates address, payment and script QR states; 17 focused GUI tests passed. A separate exact-amount test reproduced a one-satoshi formatting error at a large amount and passed after replacing floating-point conversion with integer arithmetic. Review and complete the payment-request creation, wallet-session binding, concurrency and end-to-end checks. The current binary predates these fixes; do not use it for receiving funds.
+R9 is accepted for the synthetic receive scope described in the [roadmap](roadmap.md). The GUI separates QR contexts, validates request details and supplies the wallet-instance token. Receive key and request insertion share an atomic database transaction; failures around a commit or lost response remain potentially ambiguous. The agent can create requests without enabling payments or network. A synthetic Wry flow and independent quirc decoding covered selected payloads, and the release-agent smoke covered persistence, exact amounts and session replacement. No physical scanner or real payment was tested. The workspace scenario server covers a separate ElectrumX client check; it does not replace the wallet-specific Wry and database fixtures.
+
+The requested `/var/home/RaSt/Downloads/ElectrumSV-MC_Teststand.zip` remains unavailable at its stated path; its contents cannot be verified against this reconstruction. Continue from the remaining wallet limitations and the roadmap without claiming release readiness.
 
 ## Architecture stage
 

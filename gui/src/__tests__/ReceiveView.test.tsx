@@ -43,7 +43,7 @@ describe('ReceiveView', () => {
     mockApi.listReceiveAddresses.mockReset().mockResolvedValue([]);
     mockApi.generateQr.mockReset().mockResolvedValue({ svg: '<svg></svg>' });
     mockApi.getReceiveAddress.mockResolvedValue(SAMPLE_ADDRESS);
-    mockApi.createPaymentRequest.mockResolvedValue({ uri: 'bitcoin:1MoGdAdfSdf3456?amount=1000', address: '1MoGdAdfSdf3456', amount: 1000, label: null, paymentrequest_id: 1 });
+    mockApi.createPaymentRequest.mockResolvedValue({ uri: 'bitcoinsv:1MoGdAdfSdf3456', address: '1MoGdAdfSdf3456', amount: 0, label: null, paymentrequest_id: 1 });
   });
 
   afterEach(() => {
@@ -105,7 +105,7 @@ describe('ReceiveView', () => {
     }
     expect(mockApi.createPaymentRequest).not.toHaveBeenCalled();
     fireEvent.change(input, { target: { value: '' } }); fireEvent.click(screen.getByText('Request'));
-    await waitFor(() => expect(mockApi.createPaymentRequest).toHaveBeenCalledWith(1, null, undefined));
+    await waitFor(() => expect(mockApi.createPaymentRequest).toHaveBeenCalledWith(1, null, undefined, 'instance-a'));
   });
 
   it('serializes request creation and invalidates a hidden pending QR', async () => {
@@ -120,7 +120,7 @@ describe('ReceiveView', () => {
     expect(mockApi.createPaymentRequest).toHaveBeenCalledTimes(1);
     expect(screen.getByPlaceholderText('Amount (satoshis)')).toBeDisabled();
     expect(screen.getByPlaceholderText('Label (optional)')).toBeDisabled();
-    await act(async () => finishRequest({ uri: 'bitcoin:test', address: 'test', amount: null, label: null, paymentrequest_id: 1 }));
+    await act(async () => finishRequest({ uri: 'bitcoinsv:test', address: 'test', amount: 0, label: null, paymentrequest_id: 1 }));
     expect(screen.getByPlaceholderText('Amount (satoshis)')).not.toBeDisabled();
   });
 
@@ -142,11 +142,36 @@ describe('ReceiveView', () => {
     mockApi.createPaymentRequest.mockResolvedValue({ uri: 'bitcoinsv:request-address?amount=1', address: 'request-address', amount: 100000000, label: null, paymentrequest_id: 1 });
     mockApi.generateQr.mockResolvedValue({ svg: '<svg id="request-qr"></svg>' });
     render(<ReceiveView />); await screen.findByText('address-a');
+    fireEvent.change(screen.getByPlaceholderText('Amount (satoshis)'), { target: { value: '100000000' } });
     fireEvent.click(screen.getByText('Request'));
     const uri = await screen.findByText('bitcoinsv:request-address?amount=1');
     await waitFor(() => expect(document.querySelectorAll('#request-qr')).toHaveLength(1));
     expect(uri.closest('.bg-void-900')?.querySelector('#request-qr')).not.toBeNull();
     expect(screen.getAllByText('Show QR')).toHaveLength(2);
+  });
+
+  it.each([
+    { uri: 'bitcoinsv:wrong?amount=1', address: 'right', amount: 100000000 },
+    { uri: 'bitcoinsv:right?amount=2', address: 'right', amount: 100000000 },
+    { uri: 'bitcoinsv:right?amount=1&amount=2', address: 'right', amount: 100000000 },
+  ])('does not show a QR for a mismatched payment request %#', async (bad) => {
+    const setError = vi.fn(); setupStore({ setError });
+    mockApi.createPaymentRequest.mockResolvedValue({ ...bad, label: null, paymentrequest_id: 1 });
+    render(<ReceiveView />); await screen.findByText('1MoGdAdfSdf3456');
+    fireEvent.change(screen.getByPlaceholderText('Amount (satoshis)'), { target: { value: '100000000' } });
+    fireEvent.click(screen.getByText('Request'));
+    await waitFor(() => expect(setError).toHaveBeenCalledWith(expect.stringMatching(/Payment request:.*mismatch/)));
+    expect(screen.queryByText(bad.uri)).not.toBeInTheDocument();
+    expect(mockApi.generateQr).not.toHaveBeenCalled();
+  });
+
+  it('accepts an exact large integer-satoshi request', async () => {
+    mockApi.createPaymentRequest.mockResolvedValue({ uri: 'bitcoinsv:request-address?amount=90071992.5474099', address: 'request-address', amount: 9007199254740990, label: null, paymentrequest_id: 1 });
+    render(<ReceiveView />); await screen.findByText('1MoGdAdfSdf3456');
+    fireEvent.change(screen.getByPlaceholderText('Amount (satoshis)'), { target: { value: '9007199254740990' } });
+    fireEvent.click(screen.getByText('Request'));
+    await screen.findByText('bitcoinsv:request-address?amount=90071992.5474099');
+    await waitFor(() => expect(mockApi.generateQr).toHaveBeenCalledWith('bitcoinsv:request-address?amount=90071992.5474099', expect.anything()));
   });
 
   it('keeps a visible address QR separate from a later script QR', async () => {
@@ -168,7 +193,7 @@ describe('ReceiveView', () => {
     render(<ReceiveView />);
 
     await waitFor(() => {
-      expect(mockApi.getReceiveAddress).toHaveBeenCalledWith(1);
+      expect(mockApi.getReceiveAddress).toHaveBeenCalledWith(1, 'instance-a');
     });
   });
 

@@ -230,8 +230,9 @@ pub async fn list_receive_addresses(state: State<'_, AppState>, account_id: Opti
 pub async fn get_receive_address(
     state: State<'_, AppState>,
     account_id: Option<i64>,
+    wallet_instance_token: Option<String>,
 ) -> Result<ReceiveAddressResult, String> {
-    crate::services::account_service::get_receive_address(&state, account_id).await
+    crate::services::account_service::get_receive_address_bound(&state, account_id, wallet_instance_token.as_deref()).await
 }
 
 /// Get the public key (hex) for a specific KeyInstance.

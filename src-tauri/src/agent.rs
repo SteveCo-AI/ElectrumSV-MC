@@ -89,6 +89,15 @@ struct AddressScan {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct PaymentRequestInput {
+    account_id: i64,
+    wallet_instance_token: String,
+    amount: Option<i64>,
+    label: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct History {
     account_id: Option<i64>,
     limit: Option<i64>,
@@ -406,8 +415,13 @@ async fn dispatch_inner(
             output(account_service::get_balance(state, p.account_id).await)
         }
         "get_receive_address" => {
-            let p: Account = parse(params)?;
-            output(account_service::get_receive_address(state, p.account_id).await)
+            let p: SyncAccount = parse(params)?;
+            output(account_service::get_receive_address_bound(state, p.account_id, p.wallet_instance_token.as_deref()).await)
+        }
+        "create_payment_request" => {
+            let p: PaymentRequestInput = parse(params)?;
+            if p.wallet_instance_token.is_empty() { return Err((-32602, "Invalid params".into())); }
+            output(crate::commands::payment_requests::create_payment_request_inner(state, Some(p.account_id), p.amount, p.label, Some(&p.wallet_instance_token)).await)
         }
         _ => Err((-32601, "Method not found".into())),
     }
@@ -501,6 +515,31 @@ mod payment_dispatch_tests {
     use super::*;
     use crate::db::repositories;
     use crate::security::totp::TotpInstance;
+
+    #[tokio::test]
+    async fn receive_request_agent_uses_wallet_token_without_network_capability() {
+        let dir = std::env::temp_dir().join(format!("wallet-agent-receive-{}-{}", std::process::id(), chrono::Utc::now().timestamp_nanos_opt().unwrap()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut state = AppState::new(); state.data_dir = dir.to_str().unwrap().into();
+        let caps = Capabilities::default();
+        let call = |method, params| dispatch(&state,caps,method,params);
+        let created = call("create_wallet",json!({"name":"synthetic","password":"pw","mnemonic":"abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"})).await.unwrap();
+        let account = created["account_id"].as_i64().unwrap();
+        let token = created["wallet_instance_token"].as_str().unwrap();
+        assert_eq!(call("create_payment_request",json!({"account_id":account})).await.unwrap_err().0,-32602);
+        assert!(call("create_payment_request",json!({"account_id":account,"wallet_instance_token":"stale"})).await.is_err());
+        assert!(call("get_receive_address",json!({"account_id":account,"wallet_instance_token":"stale"})).await.is_err());
+        let request = call("create_payment_request",json!({"account_id":account,"wallet_instance_token":token,"amount":1,"label":"test"})).await.unwrap();
+        assert_eq!(request["uri"],format!("bitcoinsv:{}?amount=0.00000001&label=test",request["address"].as_str().unwrap()));
+        let next = call("get_receive_address",json!({"account_id":account})).await.unwrap();
+        assert_eq!(next["derivation_index"],1);
+        call("close_wallet",json!({})).await.unwrap();
+        call("open_wallet",json!({"wallet_path":"synthetic"})).await.unwrap();
+        call("unlock_wallet",json!({"password":"pw"})).await.unwrap();
+        assert!(call("create_payment_request",json!({"account_id":account,"wallet_instance_token":token})).await.is_err());
+        call("close_wallet",json!({})).await.unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn migration_unknown_outcome_remains_structured_in_rpc_error() {

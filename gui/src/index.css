@@ -12,6 +12,12 @@ body {
   padding: 0;
 }
 
+.qr-code svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
 /* Scrollbar styling — Obsidian Void (same as KB-Framework) */
 ::-webkit-scrollbar {
   width: 6px;

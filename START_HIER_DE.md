@@ -1,6 +1,6 @@
 # ElectrumSV-MC — lokale Testfassung
 
-> **Latest test build (2026-11-20):** The current Linux artifact is `src-tauri/target/release/electrumsv-mc` (SHA-256 `81bafd09b6588fb6ca91946656120d3fbc6b3ce687856b52b7ce23f2178e7bd8`), built offline from the source matching development commit `8df1f39889df59c1fc67ea558052778bc2201803`. An isolated display smoke found its window; isolated agent smokes covered wallet creation/reopen, capability checks and a synthetic payment/signing workflow. Separate test hosts exercised sync and payment through local TLS, not the release binary. The previous artifact is preserved as `src-tauri/target/release/electrumsv-mc-8a13bf04-teststand`. No live broadcast or verified chain was tested. This remains a test build, not a 1.0 release. See [work handoff](docs/HANDOFF.md) and [network contract](docs/network-contract.md) for limits.
+> **Latest test build (2026-12-03):** The Linux artifact `src-tauri/target/release/electrumsv-mc` has SHA-256 `da8466b1f1492a5efb23662aefaab22f2ccae4d5d28099fbbf72dc780a7df0a1`. The offline build and a synthetic release-agent receive smoke passed. The previous `81bafd09…` artifact is preserved as `src-tauri/target/release/electrumsv-mc-81bafd09-teststand` and predates the receive corrections. No live payment or consensus validation was tested on the new binary. This remains a test build, not a 1.0 release. See [work handoff](docs/HANDOFF.md) and [network contract](docs/network-contract.md) for limits; the artifact descriptions below are historical.
 
 Dieser Stand wurde anhand von Commit `bab27657a1465b99f0f027901a13d117136a19dd` neu aufgebaut. Der verlorene Patch konnte nicht bytegenau wiederhergestellt werden. Die Quellen enthalten die vorgenommenen Änderungen; das ursprüngliche Archiv enthielt kein kompiliertes Programm und keine echten Wallet-Dateien. Ein Linux-Release-Artefakt für die TLS- und History-Erweiterung wurde erstellt.
 
@@ -61,7 +61,7 @@ Das unten bezeichnete Release enthält die abgenommene Detector-Registry: Sie me
 
 Der Quellstand `896eac7faff5423adb5e63fd00e52ea9e18da7b8d0fbb46ab593ecac9877498a` bestand 648 Rust-Tests im Bündel und in expliziten Kompatibilitätsläufen sowie getrennt TLS 1/1 und Netzwerk 2/2: **651 Rust-Nachweise über getrennte Läufe**. Die GUI-Suite bestand 126 Tests und den Build.
 
-Das aktuelle Testartefakt `0.1.1` unter `src-tauri/target/release/electrumsv-mc` wurde erfolgreich gebaut. SHA-256:
+The following describes the earlier `0.1.1` test artifact, not the current binary. SHA-256:
 
 ```text
 18e1b1cdf19bc5abc90591f5f33acfd9edca7673240ab29e02139a126ce449d7

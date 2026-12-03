@@ -4,10 +4,8 @@
 // Payment requests use the existing PaymentRequests table (migration 0022).
 // Currently generates BIP21 URIs. Full BIP270 support is a future milestone.
 
-use crate::core::address;
 use crate::db::repositories;
 use crate::state::AppState;
-use bsv::compat::bip32::ExtendedKey;
 use tauri::State;
 
 /// Result of creating a payment request.
@@ -40,6 +38,31 @@ pub async fn create_payment_request(
     account_id: Option<i64>,
     amount: Option<i64>,
     label: Option<String>,
+    wallet_instance_token: Option<String>,
+) -> Result<PaymentRequestResult, String> {
+    create_payment_request_inner(&state, account_id, amount, label, wallet_instance_token.as_deref()).await
+}
+
+pub async fn create_payment_request_inner(
+    state: &AppState,
+    account_id: Option<i64>,
+    amount: Option<i64>,
+    label: Option<String>,
+    wallet_instance_token: Option<&str>,
+) -> Result<PaymentRequestResult, String> {
+    create_payment_request_impl(state,account_id,amount,label,wallet_instance_token,#[cfg(test)] None).await
+}
+
+#[cfg(test)]
+struct RequestTestBarrier { started: tokio::sync::oneshot::Sender<()>, resume: tokio::sync::oneshot::Receiver<()> }
+
+async fn create_payment_request_impl(
+    state: &AppState,
+    account_id: Option<i64>,
+    amount: Option<i64>,
+    label: Option<String>,
+    wallet_instance_token: Option<&str>,
+    #[cfg(test)] barrier: Option<RequestTestBarrier>,
 ) -> Result<PaymentRequestResult, String> {
     log::info!(
         "create_payment_request — account_id: {:?}, amount: {:?}",
@@ -47,9 +70,12 @@ pub async fn create_payment_request(
         amount
     );
 
+    if amount.is_some_and(|value| value < 0) { return Err("amount cannot be negative".into()); }
+    let _operation = state.wallet_operation.lock().await;
     let (pool, default_account_id, xprv_opt) = {
         let guard = state.active_wallet.lock().unwrap();
         let active = guard.as_ref().ok_or("no wallet is currently open")?;
+        if wallet_instance_token.is_some_and(|token| token != active.instance_token) { return Err("active wallet token changed".into()); }
         (
             active.db_pool.clone(),
             active.account_id,
@@ -58,60 +84,23 @@ pub async fn create_payment_request(
     };
 
     let acct_id = account_id.unwrap_or(default_account_id);
+    if acct_id != default_account_id { return Err("only the active account supports payment requests".into()); }
     let xprv_str = xprv_opt.ok_or("wallet is locked — unlock first")?;
-
-    // Derive a receive address
-    let account_key = ExtendedKey::from_string(&xprv_str)
-        .map_err(|e| format!("invalid xprv: {}", e))?;
-
-    let next_index = repositories::next_keyinstance_index(&pool, acct_id, 0)
-        .await.map_err(|e| e.to_string())?;
-    let derivation_path = format!("0/{}", next_index);
-    let child_key = account_key
-        .derive(&derivation_path)
-        .map_err(|e| format!("derivation failed: {}", e))?;
-    let pubkey = child_key
-        .public_key()
-        .map_err(|e| format!("public key derivation failed: {}", e))?;
-    let address_str = address::pubkey_to_p2pkh_address(&pubkey);
-
-    // Store the KeyInstance
-    let derivation_data = serde_json::json!({"subpath": [0, next_index]})
-        .to_string()
-        .into_bytes();
-    let mk_row = repositories::get_first_master_key(&pool)
-        .await
-        .map_err(|e| e.to_string())?;
-    let masterkey_id = mk_row.map(|mk| mk.masterkey_id);
-    let keyinstance_id = repositories::insert_keyinstance(
-        &pool,
-        acct_id,
-        masterkey_id,
-        repositories::derivation_type::BIP32,
-        &derivation_data,
-        repositories::script_type::P2PKH,
-        0,
-        None,
-    )
-    .await
-    .map_err(|e| e.to_string())?;
-
-    // Store the payment request in the PaymentRequests table
-    let pr_id = repositories::insert_payment_request(
-        &pool,
-        keyinstance_id,
-        amount,
-        label.as_deref(),
-    )
-    .await
-    .map_err(|e| e.to_string())?;
-
-    // Build BIP21 URI
-    let uri = build_bip21_uri(&address_str, amount, label.as_deref());
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    let receive = crate::services::account_service::create_receive_key_in_tx(&mut tx, acct_id, &xprv_str).await?;
+    let now = chrono::Utc::now().timestamp();
+    let request = sqlx::query("INSERT INTO PaymentRequests (keyinstance_id,state,description,expiration,value,date_created,date_updated) VALUES (?,0,?,NULL,?,?,?)")
+        .bind(receive.keyinstance_id).bind(label.as_deref()).bind(amount).bind(now).bind(now)
+        .execute(&mut *tx).await.map_err(|e| e.to_string())?;
+    #[cfg(test)]
+    if let Some(barrier) = barrier { let _ = barrier.started.send(()); let _ = barrier.resume.await; }
+    let uri = build_bip21_uri(&receive.address, amount, label.as_deref());
+    let pr_id = request.last_insert_rowid();
+    tx.commit().await.map_err(|_| "payment request outcome is unknown; inspect the wallet before retrying".to_string())?;
 
     Ok(PaymentRequestResult {
         uri,
-        address: address_str,
+        address: receive.address,
         amount: amount.unwrap_or(0),
         label,
         paymentrequest_id: pr_id,
@@ -271,6 +260,68 @@ mod tests {
         assert_eq!(err, "wallet is locked — unlock first");
 
         wallet_service::close_wallet(&state).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn receive_and_request_are_bound_atomic_and_serialized() {
+        let state = make_test_state("request_atomic_bound");
+        let created = wallet_service::create_wallet(&state, "synthetic", "pw", Some("abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"), None).await.unwrap();
+        let account = created.account_id;
+        let token = created.wallet_instance_token.clone();
+        let pool = state.active_wallet.lock().unwrap().as_ref().unwrap().db_pool.clone();
+        let counts = || async {
+            let keys: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM KeyInstances").fetch_one(&pool).await.unwrap();
+            let requests: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM PaymentRequests").fetch_one(&pool).await.unwrap();
+            (keys.0, requests.0)
+        };
+        assert!(create_payment_request_inner(&state,Some(account),Some(-1),None,Some(&token)).await.is_err());
+        assert!(create_payment_request_inner(&state,Some(account+1),None,None,Some(&token)).await.is_err());
+        assert!(create_payment_request_inner(&state,Some(account),None,None,Some("stale")).await.is_err());
+        assert!(crate::services::account_service::get_receive_address_bound(&state,Some(account),Some("stale")).await.is_err());
+        assert_eq!(counts().await,(0,0));
+        sqlx::query("CREATE TRIGGER fail_request BEFORE INSERT ON PaymentRequests BEGIN SELECT RAISE(ABORT, 'injected failure'); END").execute(&pool).await.unwrap();
+        assert!(create_payment_request_inner(&state,Some(account),Some(100),None,Some(&token)).await.is_err());
+        assert_eq!(counts().await,(0,0));
+        sqlx::query("DROP TRIGGER fail_request").execute(&pool).await.unwrap();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (_resume_tx, resume_rx) = tokio::sync::oneshot::channel();
+        let mut pending = Box::pin(create_payment_request_impl(&state,Some(account),Some(100),None,Some(&token),Some(RequestTestBarrier { started:started_tx, resume:resume_rx })));
+        tokio::select! { result = &mut pending => panic!("request finished before barrier: {result:?}"), _ = started_rx => {} }
+        drop(pending);
+        assert_eq!(counts().await,(0,0));
+        let (address, request) = tokio::join!(
+            crate::services::account_service::get_receive_address_bound(&state,Some(account),Some(&token)),
+            create_payment_request_inner(&state,Some(account),Some(100_000_001),Some("A & B".into()),Some(&token))
+        );
+        let (address,request) = (address.unwrap(),request.unwrap());
+        assert_ne!(address.address,request.address);
+        assert_eq!(request.uri,format!("bitcoinsv:{}?amount=1.00000001&label=A%20%26%20B",request.address));
+        assert_eq!(counts().await,(2,1));
+        let rows = repositories::get_keyinstances_for_account(&pool,account).await.unwrap();
+        let mut paths = rows.iter().map(|row| serde_json::from_slice::<serde_json::Value>(&row.derivation_data).unwrap()["subpath"].clone()).collect::<Vec<_>>();
+        paths.sort_by_key(|path| path[1].as_i64().unwrap());
+        assert_eq!(paths,vec![serde_json::json!([0,0]),serde_json::json!([0,1])]);
+        let stored: (i64,Option<i64>,Option<String>) = sqlx::query_as("SELECT keyinstance_id,value,description FROM PaymentRequests WHERE paymentrequest_id=?")
+            .bind(request.paymentrequest_id).fetch_one(&pool).await.unwrap();
+        assert_ne!(stored.0,address.keyinstance_id);
+        assert_eq!((stored.1,stored.2),(Some(100_000_001),Some("A & B".into())));
+        let request_key = rows.iter().find(|row| row.keyinstance_id == stored.0).unwrap();
+        let path: serde_json::Value = serde_json::from_slice(&request_key.derivation_data).unwrap();
+        let xprv = state.active_wallet.lock().unwrap().as_ref().unwrap().decrypted_xprv.clone().unwrap();
+        let key = bsv::compat::bip32::ExtendedKey::from_string(&xprv).unwrap()
+            .derive(&format!("0/{}",path["subpath"][1].as_u64().unwrap())).unwrap().public_key().unwrap();
+        assert_eq!(request.address,crate::core::address::pubkey_to_p2pkh_address(&key));
+        drop(pool);
+        wallet_service::close_wallet(&state).await.unwrap();
+        let reopened = wallet_service::open_wallet(&state,"synthetic").await.unwrap();
+        wallet_service::unlock_wallet_authorized(&state,"pw",None).await.unwrap();
+        assert_ne!(reopened.wallet_instance_token,token);
+        assert!(create_payment_request_inner(&state,Some(account),None,None,Some(&token)).await.is_err());
+        assert!(crate::services::account_service::get_receive_address_bound(&state,Some(account),Some(&token)).await.is_err());
+        let pool = state.active_wallet.lock().unwrap().as_ref().unwrap().db_pool.clone();
+        assert_eq!(repositories::get_keyinstances_for_account(&pool,account).await.unwrap().len(),2);
+        assert_eq!(repositories::get_payment_requests(&pool).await.unwrap().len(),1);
+        drop(pool); wallet_service::close_wallet(&state).await.unwrap();
     }
 
     #[tokio::test]

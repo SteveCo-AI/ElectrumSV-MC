@@ -253,6 +253,16 @@ pub async fn get_keyinstance_counts(
 
 pub async fn next_keyinstance_index(pool: &SqlitePool, account_id: i64, chain: i64) -> anyhow::Result<i64> {
     let keys = get_keyinstances_for_account(pool, account_id).await?;
+    next_keyinstance_index_from_rows(&keys, chain)
+}
+
+pub(crate) async fn next_keyinstance_index_in_tx(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>, account_id: i64, chain: i64) -> anyhow::Result<i64> {
+    let keys = sqlx::query_as::<_, KeyInstanceRow>("SELECT * FROM KeyInstances WHERE account_id = ? ORDER BY keyinstance_id")
+        .bind(account_id).fetch_all(&mut **tx).await?;
+    next_keyinstance_index_from_rows(&keys, chain)
+}
+
+fn next_keyinstance_index_from_rows(keys: &[KeyInstanceRow], chain: i64) -> anyhow::Result<i64> {
     let mut next = 0;
     for key in keys {
         if key.derivation_type != derivation_type::BIP32 { continue; }
