@@ -49,6 +49,8 @@ R9 is accepted for the synthetic receive scope described in the [roadmap](roadma
 
 The requested `/var/home/RaSt/Downloads/ElectrumSV-MC_Teststand.zip` remains unavailable at its stated path; its contents cannot be verified against this reconstruction. Continue from the remaining wallet limitations and the roadmap without claiming release readiness.
 
+R10 is open: `commands::network::tests::resolver_fetch_snapshot_history_detail_integration` passed with a synthetic unknown → known → unknown history transition when an external parent later disappears from the server. The resolver caches parents only for the current sync. Investigate verified local raw transaction evidence, current key ownership, resource bounds and rollback before changing production behavior; do not blindly preserve an old amount.
+
 ## Architecture stage
 
 The user approved wallet-specific domain-boundary rules and implementation based on the architecture audit. `AGENTS.md` records the rules. A2 centralizes existing coin-selection identifiers and mappings. A3 adds a bound payment-backend snapshot, lifecycle and request-generation safeguards, typed provider query targets, truthful history verification flags, and explicit balance-overflow errors. The scoped A1–A3 work was accepted after review and risk-based tests; this is not a claim of full consensus or release readiness. Public Rust API changes, address-format restrictions and runtime-cleanup limits are in [network-contract.md](network-contract.md).

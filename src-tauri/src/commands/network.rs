@@ -1498,6 +1498,12 @@ mod tests {
         repo::replace_sync_snapshot(&pool, account, &keys, None, &second).await.unwrap();
         let history = repo::get_tx_history_for_account(&pool, account, 50, 0).await.unwrap();
         assert_eq!(find_value(history, &pending), Some(5));
+        let mut third = snapshots();
+        super::resolve_sync_history(&mut third, &scripts, &mut super::RawTransactionCache::new(), &mut 0,
+            |id| { let data = if id == missing_id { None } else { graphs.get(&id).cloned() }; async move { Ok(data.map_or(serde_json::Value::Null, |raw| serde_json::json!(raw))) } }).await.unwrap();
+        repo::replace_sync_snapshot(&pool, account, &keys, None, &third).await.unwrap();
+        let history = repo::get_tx_history_for_account(&pool, account, 50, 0).await.unwrap();
+        assert_eq!(find_value(history, &pending), None);
         let mut malformed = snapshots();
         assert!(super::resolve_sync_history(&mut malformed, &scripts, &mut super::RawTransactionCache::new(), &mut 0,
             |_| { let raw = transfer.to_hex().unwrap(); async move { Ok(serde_json::json!(raw)) } }).await.is_err());
@@ -1507,7 +1513,7 @@ mod tests {
             |id| { let data = graphs.get(&id).cloned(); async move { Ok(data.map_or(serde_json::Value::Null, |raw| serde_json::json!(raw))) } }).await.is_err());
         let unchanged = repo::get_tx_history_for_account(&pool, account, 50, 0).await.unwrap();
         assert_eq!(find_value(unchanged.clone(), &transfer), Some(-10));
-        assert_eq!(find_value(unchanged, &pending), Some(5));
+        assert_eq!(find_value(unchanged, &pending), None);
         pool.close().await;
         std::fs::remove_file(path).ok();
     }
